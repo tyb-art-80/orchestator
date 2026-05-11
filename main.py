@@ -308,80 +308,151 @@ async def health() -> JSONResponse:
     })
 
 
-# ── A2A Agent Card ─────────────────────────────────────────────────────────────
-@app.get("/.well-known/agent-card")
-async def agent_card() -> JSONResponse:
-    return JSONResponse(content={
-        "name": "MediTwin AI",
-        "version": "1.1.0",
+from fastapi import Request
+
+@app.get("/.well-known/agent-card.json")
+async def agent_card(request: Request):
+    base_url = str(request.base_url).rstrip("/").replace("http://", "https://")
+    return JSONResponse({
+        "name": "MediTwin Orchestrator",
         "description": (
-            "Multi-agent clinical decision support system with real-time streaming. "
-            "8 specialist AI agents producing differential diagnosis, lab interpretation, "
-            "imaging triage (CNN), drug safety (FDA), digital twin outcome simulation, "
-            "and plain-language patient communication — all FHIR R4 compliant."
+            "Central orchestration agent for MediTwin AI. Accepts a patient ID and chief "
+            "complaint, then pipelines 8 specialist agents via a LangGraph StateGraph: "
+            "Patient Context → Diagnosis + Lab Analysis + Drug Safety (parallel) → "
+            "Imaging Triage (conditional) → Digital Twin → Consensus → Explanation. "
+            "Returns a unified clinical report with differential diagnoses, lab insights, "
+            "drug safety flags, imaging triage, digital-twin simulation, consensus status, "
+            "and dual-audience explanations (clinician + patient). Supports both blocking "
+            "JSON (/analyze) and real-time SSE streaming (/analyze/stream). Uses PostgreSQL "
+            "checkpointing for per-patient memory with MemorySaver fallback."
         ),
-        "author": "Tayyab Hussain",
-        "tagline": "What is happening? What will happen next? What should we do?",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "patient_id":      {"type": "string"},
-                "chief_complaint": {"type": "string"},
-                "image_data":      {"type": "string", "description": "Base64 chest X-ray (optional)"},
+        "version": "1.1.0",
+        "url": base_url,
+        "provider": {
+            "organization": "MediTwin AI",
+            "name": "Tayyab Hussain",
+            "url": "https://github.com/hssn5667/meditwin-orchestrator"
+        },
+        "supportedInterfaces": [
+            {
+                "url": f"{base_url}/analyze",
+                "protocolBinding": "HTTP+JSON",
+                "protocolVersion": "1.1",
+                "description": (
+                    "Blocking full-pipeline analysis — runs all 8 agents and returns a "
+                    "complete MediTwin report as a single JSON response."
+                )
             },
-            "required": ["patient_id", "chief_complaint"],
-        },
-        "sharp_context": {
-            "consumes": ["patient_id", "fhir_token", "fhir_base_url"],
-            "required": False,
-        },
-        "capabilities": [
-            "differential_diagnosis",
-            "lab_interpretation",
-            "drug_interaction_checking",
-            "medical_imaging_analysis_cnn",
-            "outcome_simulation_digital_twin",
-            "consensus_conflict_detection",
-            "fhir_r4_compliant_output",
-            "patient_plain_language_explanation",
-            "short_term_memory_persistence",
-            "real_time_sse_streaming",
+            {
+                "url": f"{base_url}/analyze/stream",
+                "protocolBinding": "HTTP+SSE",
+                "protocolVersion": "1.1",
+                "description": (
+                    "SSE streaming analysis — emits status/result/error/complete/llm_token/final "
+                    "events in real time as each agent node finishes, ending with [DONE]."
+                )
+            }
         ],
-        "endpoints": {
-            "analyze":        "POST /analyze         — full JSON response",
-            "analyze_stream": "POST /analyze/stream  — SSE real-time stream",
-            "health":         "GET  /health",
-            "agent_card":     "GET  /.well-known/agent-card",
+        "capabilities": {
+            "streaming": True,
+            "pushNotifications": False,
+            "stateTransitionHistory": True,
+            "multiAgentPipeline": True,
+            "conditionalBranching": True,
+            "persistentMemory": True,
+            "fhirOutput": True,
+            "dualAudienceExplanation": True
         },
-        "agents": [
-            {"id": 1, "name": "Patient Context Agent",      "port": 8001, "type": "A2A"},
-            {"id": 2, "name": "Diagnosis Agent",            "port": 8002, "type": "A2A"},
-            {"id": 3, "name": "Lab Analysis Agent",         "port": 8003, "type": "A2A"},
-            {"id": 4, "name": "Drug Safety MCP Agent",      "port": 8004, "type": "MCP+A2A"},
-            {"id": 5, "name": "Imaging Triage Agent",       "port": 8005, "type": "A2A"},
-            {"id": 6, "name": "Digital Twin Agent",         "port": 8006, "type": "A2A"},
-            {"id": 7, "name": "Consensus+Escalation Agent", "port": 8007, "type": "LangGraph node"},
-            {"id": 8, "name": "Explanation Agent",          "port": 8009, "type": "A2A"},
+        "defaultInputModes": ["application/json"],
+        "defaultOutputModes": ["application/json", "text/event-stream"],
+        "skills": [
+            {
+                "id": "full_clinical_analysis",
+                "name": "Full Clinical Analysis (Blocking)",
+                "description": (
+                    "Runs the complete 8-agent MediTwin pipeline synchronously: fetches and "
+                    "normalises FHIR patient data (Patient Context Agent), produces a RAG-based "
+                    "differential diagnosis with ICD-10 codes (Diagnosis Agent), interprets lab "
+                    "results (Lab Analysis Agent), checks drug interactions and contraindications "
+                    "(Drug Safety Agent), conditionally triages imaging if image_data is provided "
+                    "(Imaging Triage Agent), simulates disease progression via digital twin "
+                    "(Digital Twin Agent), resolves conflicts across all agent outputs into a "
+                    "consensus score (Consensus Agent), and generates clinician + patient "
+                    "explanations with FHIR Bundle (Explanation Agent). Returns all outputs in "
+                    "one JSON response."
+                ),
+                "tags": ["pipeline", "fhir", "rag", "diagnosis", "lab", "drug-safety",
+                         "imaging", "digital-twin", "consensus", "explanation"],
+                "inputModes": ["application/json"],
+                "outputModes": ["application/json"]
+            },
+            {
+                "id": "stream_clinical_analysis",
+                "name": "Stream Clinical Analysis (SSE)",
+                "description": (
+                    "SSE streaming variant of full_clinical_analysis. Emits ordered events as "
+                    "each LangGraph node executes: status (node started), result (node output "
+                    "summary), llm_token (per-token output for Explanation Agent), complete "
+                    "(final node done with summary), final (complete JSON payload), and [DONE]. "
+                    "Allows frontends to render progressive loading states with per-agent "
+                    "real-time feedback."
+                ),
+                "tags": ["sse", "streaming", "pipeline", "real-time", "langgraph"],
+                "inputModes": ["application/json"],
+                "outputModes": ["text/event-stream"]
+            },
+            {
+                "id": "health_check",
+                "name": "Orchestrator Health Check",
+                "description": (
+                    "Polls all 8 downstream agent /health endpoints in parallel and returns "
+                    "an aggregate health report: per-agent status (healthy/unhealthy/unreachable), "
+                    "healthy agent count, graph compilation status, checkpointer mode "
+                    "(PostgreSQL/MemorySaver), and streaming availability."
+                ),
+                "tags": ["health", "monitoring", "agents", "status"],
+                "inputModes": [],
+                "outputModes": ["application/json"]
+            }
         ],
-        "mcp_superpower": {
-            "name":     "drug-safety-mcp",
-            "endpoint": f"{DRUG_SAFETY_URL}/mcp/",
-            "tools":    ["check_drug_interactions", "get_contraindications", "suggest_alternatives"],
+        "pipelineConfig": {
+            "graphFramework": "LangGraph StateGraph",
+            "checkpointer": {
+                "primary": "AsyncPostgresSaver (PostgreSQL)",
+                "fallback": "MemorySaver (in-process, no persistence)"
+            },
+            "pipelineNodes": [
+                {"step": 1, "agent": "patient_context",  "mode": "sequential", "port": 8001,
+                 "description": "FHIR R4 fetch + normalisation — gateway; all other nodes depend on its output"},
+                {"step": 2, "agent": "diagnosis",         "mode": "parallel",   "port": 8002,
+                 "description": "RAG-based differential diagnosis (ChromaDB + Gemini)"},
+                {"step": 2, "agent": "lab_analysis",      "mode": "parallel",   "port": 8003,
+                 "description": "Lab result interpretation and anomaly detection"},
+                {"step": 2, "agent": "drug_safety",       "mode": "parallel",   "port": 8004,
+                 "description": "Drug interaction checks and contraindication flags"},
+                {"step": 3, "agent": "imaging_triage",    "mode": "conditional","port": 8005,
+                 "description": "Medical image triage — runs only when image_data is present"},
+                {"step": 4, "agent": "digital_twin",      "mode": "sequential", "port": 8006,
+                 "description": "Disease progression simulation via patient digital twin"},
+                {"step": 5, "agent": "consensus",         "mode": "sequential", "port": 8007,
+                 "description": "Cross-agent conflict resolution and confidence aggregation"},
+                {"step": 6, "agent": "explanation",       "mode": "sequential", "port": 8008,
+                 "description": "Dual-audience report generation (clinician + patient) with FHIR Bundle"}
+            ],
+            "stateBus": [
+                "patient_id", "chief_complaint", "fhir_base_url", "sharp_token",
+                "image_data", "imaging_available", "patient_state",
+                "diagnosis_output", "lab_output", "drug_safety_output",
+                "imaging_output", "digital_twin_output", "consensus_output",
+                "final_output", "human_review_required", "error_log"
+            ],
+            "sharpContextHeaders": [
+                "X-Sharp-Patient-ID", "X-Sharp-FHIR-Token", "X-Sharp-FHIR-BaseURL"
+            ]
         },
-        "memory": {
-            "type":           "short_term",
-            "implementation": "PostgreSQL checkpointer",
-            "scope":          "thread_scoped (per patient_id)",
-        },
-        "streaming": {
-            "protocol":    "Server-Sent Events (SSE)",
-            "endpoint":    "POST /analyze/stream",
-            "event_types": ["status", "result", "error", "complete", "llm_token", "final"],
-            "modes":       ["messages", "updates", "custom"],
-        },
+        "llmConfig": {
+            "provider": "Google Gemini",
+            "orchestrationPattern": "LangGraph ainvoke / astream_events v2",
+            "streamingEvents": ["status", "result", "error", "complete", "llm_token", "final", "[DONE]"]
+        }
     })
-
-
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
